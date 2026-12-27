@@ -2,7 +2,7 @@ name: Base (kernel, ramdisk)
 on:
   workflow_dispatch:
   push:
-    paths: [.github/workflows/base.yml]
+    paths: [.github/workflows/base.yml, "patches/puredarwin/**"]
 permissions:
   contents: read
 concurrency:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [kc-arm64-sun50i, ramdisk-arm64-sun50i]
+        target: [ramdisk-arm64-sun50i]
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -29,6 +29,10 @@ jobs:
           repository: PureDarwin/PureDarwin
           ref: ${{ env.PUREDARWIN_REV }}
           submodules: recursive
+      - uses: actions/checkout@v4
+        with: {path: .r36s}
+      - name: Apply the R36S patches
+        run: git apply --index .r36s/patches/puredarwin/*.patch && rm -rf .r36s
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
@@ -38,7 +42,7 @@ jobs:
       - name: Plan
         run: nix build --dry-run .#${{ matrix.target }} 2>&1 | grep -vE '^warning' | tail -150
       - name: Build
-        run: nix build -L --max-jobs 2 .#${{ matrix.target }}
+        run: nix build --log-lines 60 --max-jobs 2 .#${{ matrix.target }}
       - name: Collect
         if: always()
         run: |

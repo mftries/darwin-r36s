@@ -2,7 +2,7 @@ name: Kernel collection
 on:
   workflow_dispatch:
   push:
-    paths: [.github/workflows/kernel.yml]
+    paths: [.github/workflows/kernel.yml, "patches/puredarwin/**"]
 permissions:
   contents: read
 concurrency:
@@ -29,6 +29,10 @@ jobs:
           repository: PureDarwin/PureDarwin
           ref: ${{ env.PUREDARWIN_REV }}
           submodules: recursive
+      - uses: actions/checkout@v4
+        with: {path: .r36s}
+      - name: Apply the R36S patches
+        run: git apply --index .r36s/patches/puredarwin/*.patch && rm -rf .r36s
       - uses: cachix/install-nix-action@v31
         with:
           extra_nix_config: |
@@ -38,7 +42,7 @@ jobs:
       - name: Plan
         run: nix build --dry-run .#${{ matrix.target }} 2>&1 | grep -vE '^warning' | tail -150
       - name: Build
-        run: nix build -L --max-jobs 2 .#${{ matrix.target }}
+        run: nix build --log-lines 60 --max-jobs 2 .#${{ matrix.target }}
       - name: Collect
         if: always()
         run: |

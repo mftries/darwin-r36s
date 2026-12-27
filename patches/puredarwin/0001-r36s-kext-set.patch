@@ -1,0 +1,27 @@
+diff --git a/nix/image-contents.nix b/nix/image-contents.nix
+index a19c4e7..2472f02 100644
+--- a/nix/image-contents.nix
++++ b/nix/image-contents.nix
+@@ -800,17 +800,15 @@ let
+       # board differs from QEMU only in the platform expert's peripherals
+       # the drm layer and the mali-g31 driver ride along, the mali attaches only with pdpanfrost=1
+       kcArm64Sun50iReleaseBuild = boardKc "sun50i" kernelArm64Sun50iBuild {
+-        extraKexts = [
+-          "${drmPanfrostArm64Build}/System/Library/Extensions/PDDRMDri.kext"
+-          "${drmPanfrostArm64Build}/System/Library/Extensions/PDDRMpanfrost.kext"
+-          # the emac, freebsd if_awg
+-          "${kextsArm64Build}/System/Library/Extensions/PDFBSDawg.kext"
+-        ];
++        # r36s: no allwinner gpu glue or emac here, they overflow the 16 MiB kext window
++        extraKexts = [ ];
+         # room for the drm layer and the emac: other boards' gpus and display, the pci nic
+         # and the qualcomm pin and i2c drivers
+         omitKexts = [ "PDPowerVR" "PDSun60iDisplay" "PDTegraDisplay" "IOVirtIOGPU" "PDFBSDem"
+           # the tegra sd and usb drivers too, the kext window ends where the kernel starts
+-          "PDQcomTLMM" "PDQcomGeniI2C" "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB" ];
++          "PDQcomTLMM" "PDQcomGeniI2C" "PDTegraSDMMC" "PDTegraUSB" "PDTegraXUSB"
++          # r36s: the allwinner sd driver and pci storage
++          "PDSun50iSD" "RavynAHCIPort" "IONVMEFamily" ];
+       };
+       # the sun50i collection plus the drm layer and the adreno driver, for the msm8916 stick
+       kcArm64Msm8916Build = boardKc "sun50i" kernelArm64Sun50iBuild {
