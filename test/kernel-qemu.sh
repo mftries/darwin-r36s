@@ -5,7 +5,8 @@
 set -eu
 img=$1; secs=$2; mem=${MEM:-3G}; out=${OUT:-/tmp}; t=$(mktemp -d); cd "$t"
 qemu-system-aarch64 -M virt,gic-version=2,highmem=off,dumpdtb=v.dtb -cpu cortex-a35 -m $mem -nic none -display none
-fdtput -t s v.dtb / compatible rockchip,rk3326 linux,dummy-virt
+# only 3G of RAM reaches the VOP address, without it the read would abort
+[ "$mem" != 3G ] || fdtput -t s v.dtb / compatible rockchip,rk3326 linux,dummy-virt
 V=$((0xff460000)); L=""
 w() { L="$L -device loader,addr=$((V + $1)),data=$2,data-len=4"; }
 [ "$mem" != 3G ] || { w 0x104 $(((240 << 16) | 880)); w 0x10c $(((18 << 16) | 498)); }
