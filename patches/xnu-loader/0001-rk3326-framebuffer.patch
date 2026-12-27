@@ -1,3 +1,97 @@
+diff --git a/kernel/arm64.c b/kernel/arm64.c
+index c565c39..c478797 100644
+--- a/kernel/arm64.c
++++ b/kernel/arm64.c
+@@ -6,6 +6,8 @@
+ #include "fbcon.h"
+ #include "ramlog.h"
+ 
++#include "rk3326_vop.h"
++
+ #define FDT_MAGIC 0xd00dfeedU
+ #define FDT_BEGIN_NODE 1
+ #define FDT_END_NODE 2
+@@ -24,6 +26,7 @@ struct range {
+ static struct range ram[16], reserved[MAX_RESERVED], released[4], nomap[MAX_RESERVED];
+ static UINT32 nram, nreserved, nreleased, nnomap;
+ static UINT64 fdt_initrd_start, fdt_initrd_end;
++static BOOLEAN board_rk3326;
+ 
+ // simple-framebuffer node from u-boot, committed at the node end. Mainline phone trees put it
+ // under /chosen and name its memory with memory-region instead of reg
+@@ -307,6 +310,8 @@ static void parse_fdt(UINT64 fdt) {
+           addr_cells = rsv_addr = be32(v);
+         else if (str_eq(pname, "#size-cells"))
+           size_cells = rsv_size = be32(v);
++        else if (str_eq(pname, "compatible"))
++          board_rk3326 = compat_has((CONST CHAR8 *)v, len, "rockchip,rk3326");
+       } else if (depth == 2 && kind == N_MEMORY && str_eq(pname, "reg")) {
+         UINT32 stride = 4 * (addr_cells + size_cells);
+         for (UINT32 o = 0; o + stride <= len && nram < 16; o += stride) {
+@@ -400,6 +405,55 @@ static void parse_fdt(UINT64 fdt) {
+   }
+ }
+ 
++static BOOLEAN overlaps(UINT64 b, UINT64 e, UINT64 rb, UINT64 re) {
++  return b < re && rb < e;
++}
++
++// the RK3326 boards have no simple-framebuffer: take the highest free 2 MiB chunk of RAM for one.
++// add_nomap keeps it uncached here and out of XNU's memory
++static void rk3326_framebuffer(void) {
++  UINT32 w, h;
++  if (!board_rk3326 || boot_info.framebuffer.valid)
++    return;
++  if (!rk_vop_mode(&w, &h)) {
++    serial_puts8((CONST CHAR8 *)"xnu-loader kernel: rk3326 vop is not running\n");
++    return;
++  }
++  UINT64 size = ((UINT64)w * h * 4 + NOMAP_ALIGN - 1) & ~(NOMAP_ALIGN - 1), best = 0;
++  for (UINT32 r = 0; r < nram; ++r) {
++    UINT64 top = ram[r].base + ram[r].size;
++    if (top > 0xff000000ULL)
++      top = 0xff000000ULL;   // the peripherals start here
++    for (UINT64 e = top & ~(NOMAP_ALIGN - 1); e >= ram[r].base + size; e -= NOMAP_ALIGN) {
++      UINT64 at = e - size;
++      BOOLEAN clash = overlaps(at, e, (UINT64)(UINTN)&__kernel_start, (UINT64)(UINTN)&__kernel_end) ||
++                      overlaps(at, e, boot_info.fdt, boot_info.fdt + boot_info.fdt_size);
++      for (UINT32 i = 0; i < nreserved; ++i)
++        clash |= overlaps(at, e, reserved[i].base, reserved[i].base + reserved[i].size);
++      if (!clash) {
++        if (at > best)
++          best = at;
++        break;
++      }
++    }
++  }
++  if (!best)
++    return;
++  for (UINT64 a = best; a < best + size; a += 8)
++    *(volatile UINT64 *)(UINTN)a = 0;
++  add_nomap(best, size);
++  rk_vop_scanout(best, w, h);
++  EfiEmuFramebuffer *fb = &boot_info.framebuffer;
++  fb->base = best;
++  fb->width = w;
++  fb->height = h;
++  fb->pixels_per_scanline = w;
++  fb->bits_per_pixel = 32;
++  fb->red_position = 16;
++  fb->blue_position = 0;
++  fb->valid = 1;
++}
++
+ // RAM minus reserved ranges, as the usable/reserved list efi-emulation expects
+ static void build_memory_map(void) {
+   for (UINT32 r = 0; r < nram; ++r) {
+@@ -543,6 +597,7 @@ void kernel_arm64_main(UINT64 fdt) {
+       __asm__ volatile(XNU_LOADER_WAIT);
+   }
+   parse_fdt(fdt);
++  rk3326_framebuffer();
+ #if defined(XNU_LOADER_FBCON)
+   if (boot_info.framebuffer.valid) {
+     EfiEmuFramebuffer *fb = &boot_info.framebuffer;
 diff --git a/kernel/rk3326_vop.h b/kernel/rk3326_vop.h
 new file mode 100644
 index 0000000..9bb55e4
