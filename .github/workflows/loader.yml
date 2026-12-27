@@ -1,0 +1,34 @@
+name: Loader (RK3326)
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/loader.yml, 'patches/**', 'test/**', 'boot/**']
+permissions:
+  contents: read
+  actions: read
+env:
+  LOADER_REV: ee438e766af50feab13b9a4a977d1f9d6d763b99
+jobs:
+  loader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: r36s}
+      - uses: actions/checkout@v4
+        with: {repository: PureDarwin/xnu-loader, ref: '${{ env.LOADER_REV }}', path: loader}
+      - uses: cachix/install-nix-action@v31
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -yq qemu-system-arm device-tree-compiler netpbm cpio
+      - name: Build the loader
+        run: |
+          cd loader && git apply --index ../r36s/patches/xnu-loader/*.patch
+          nix build -L --impure --out-link ../plain --expr 'let f = builtins.getFlake "git+file:///home/runner/work/darwin-r36s/darwin-r36s/loader"; in f.packages.x86_64-linux.kernel-arm64-generic.override { kernel4k = true; fbcon = true; }'
+          ls -la ../plain/boot
+      - name: Test the framebuffer code
+        run: |
+          mkdir -p out && OUT=$PWD/out bash r36s/test/vop-qemu.sh $PWD/plain/boot/xnu-loader.Image
+          pnmtopng out/fb.ppm > out/fb.png && rm out/fb.ppm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: loader-test, path: out}

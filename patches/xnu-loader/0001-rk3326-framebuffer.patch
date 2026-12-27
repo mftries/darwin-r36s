@@ -1,0 +1,59 @@
+diff --git a/kernel/rk3326_vop.h b/kernel/rk3326_vop.h
+new file mode 100644
+index 0000000..9bb55e4
+--- /dev/null
++++ b/kernel/rk3326_vop.h
+@@ -0,0 +1,53 @@
++// RK3326/PX30 display: point the running VOP at a framebuffer of ours.
++// U-Boot leaves the panel lit with its logo, but its buffer's size and pixel format depend on the
++// logo file, so WIN1 is reprogrammed to a full-screen XRGB8888 buffer using the timing already set.
++// Register offsets are the hardware's, as documented by Linux's rockchip_vop_reg.h.
++#ifndef RK3326_VOP_H
++#define RK3326_VOP_H
++
++#define RK_VOP_BASE          0xff460000ULL
++#define RK_VOP_CFG_DONE      0x000
++#define RK_VOP_WIN0_CTRL0    0x050
++#define RK_VOP_WIN1_CTRL0    0x090
++#define RK_VOP_WIN1_VIR      0x098
++#define RK_VOP_WIN1_MST      0x0a0
++#define RK_VOP_WIN1_DSP_INFO 0x0a4
++#define RK_VOP_WIN1_DSP_ST   0x0a8
++#define RK_VOP_WIN1_ALPHA    0x0bc
++#define RK_VOP_HACT          0x104   // start << 16 | end
++#define RK_VOP_VACT          0x10c
++#define RK_VOP_WIN2_CTRL0    0x190
++
++static UINT32 rk_vop_read(UINT32 reg) {
++  return *(volatile UINT32 *)(UINTN)(RK_VOP_BASE + reg);
++}
++
++static void rk_vop_write(UINT32 reg, UINT32 v) {
++  *(volatile UINT32 *)(UINTN)(RK_VOP_BASE + reg) = v;
++}
++
++// active size from the timing U-Boot programmed, FALSE when the VOP is not running a sane mode
++static BOOLEAN rk_vop_mode(UINT32 *w, UINT32 *h) {
++  UINT32 hact = rk_vop_read(RK_VOP_HACT), vact = rk_vop_read(RK_VOP_VACT);
++  *w = (hact & 0x1fff) - (hact >> 16 & 0x1fff);
++  *h = (vact & 0x1fff) - (vact >> 16 & 0x1fff);
++  return *w >= 160 && *w <= 1920 && *h >= 160 && *h <= 1920;
++}
++
++static void rk_vop_scanout(UINT64 fb, UINT32 w, UINT32 h) {
++  UINT32 hst = rk_vop_read(RK_VOP_HACT) >> 16 & 0x1fff;
++  UINT32 vst = rk_vop_read(RK_VOP_VACT) >> 16 & 0x1fff;
++  rk_vop_write(RK_VOP_WIN1_VIR, w);                       // stride in 32-bit words
++  rk_vop_write(RK_VOP_WIN1_MST, (UINT32)fb);
++  rk_vop_write(RK_VOP_WIN1_DSP_INFO, (h - 1) << 16 | (w - 1));
++  rk_vop_write(RK_VOP_WIN1_DSP_ST, vst << 16 | hst);
++  rk_vop_write(RK_VOP_WIN1_ALPHA, 0);
++  rk_vop_write(RK_VOP_WIN1_CTRL0, 1);                     // enable, format 0 = ARGB8888
++  rk_vop_write(RK_VOP_WIN0_CTRL0, rk_vop_read(RK_VOP_WIN0_CTRL0) & ~1U);
++  rk_vop_write(RK_VOP_WIN2_CTRL0, rk_vop_read(RK_VOP_WIN2_CTRL0) & ~1U);
++  __asm__ volatile("dsb sy" ::: "memory");
++  rk_vop_write(RK_VOP_CFG_DONE, 1);                       // latched at the next vblank
++  __asm__ volatile("dsb sy" ::: "memory");
++}
++
++#endif
