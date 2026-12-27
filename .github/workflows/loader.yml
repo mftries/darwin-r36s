@@ -1,12 +1,16 @@
 name: Loader (RK3326)
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: [Kernel collection]
+    types: [completed]
   push:
     paths: [.github/workflows/loader.yml, 'patches/**', 'test/**', 'boot/**']
 permissions:
   contents: read
   actions: read
 env:
+  DARKOS_REV: 3f372c85aa53a26b265c3dc0c2661ec0fae5faf0
   LOADER_REV: ee438e766af50feab13b9a4a977d1f9d6d763b99
 jobs:
   loader:
@@ -32,3 +36,55 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: loader-test, path: out}
+  package:
+    needs: loader
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: r36s}
+      - uses: actions/checkout@v4
+        with: {repository: PureDarwin/xnu-loader, ref: '${{ env.LOADER_REV }}', path: loader}
+      - name: Latest kernel collection
+        id: kc
+        run: |
+          id=$(gh run list -R $GITHUB_REPOSITORY -w kernel.yml -s success -L 1 --json databaseId --jq '.[0].databaseId // empty')
+          echo "run=$id" >> $GITHUB_OUTPUT
+          [ -z "$id" ] || gh run download "$id" -R $GITHUB_REPOSITORY -D kc
+          find . -path ./loader -prune -o -name kernel -type f -print -exec ls -la {} +
+      - uses: cachix/install-nix-action@v31
+        if: steps.kc.outputs.run
+      - name: Build the loaders
+        if: steps.kc.outputs.run
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq qemu-system-arm device-tree-compiler netpbm cpio
+          mkdir -p root/EFI/BOOT && cp "$(find kc -name kernel -type f | head -1)" root/EFI/BOOT/kernel
+          cp r36s/boot/boot-args.txt root/EFI/BOOT/
+          (cd root && find EFI | sort | cpio -o -H newc --quiet) > initrd.cpio
+          cd loader && git apply --index ../r36s/patches/xnu-loader/*.patch
+          b() { nix build -L --impure --out-link ../$1 --expr "let f = builtins.getFlake \"git+file://$PWD\"; in f.packages.x86_64-linux.kernel-arm64-generic.override { kernel4k = true; fbcon = true; embeddedInitrd = /. + \"$PWD/../initrd.cpio\"; $2 }"; }
+          b qemu 'ramlog = "0x7f000000";'
+          b r36s-loader ""
+      - name: Package for the console
+        if: steps.kc.outputs.run
+        run: |
+          mkdir -p sd out
+          cp r36s-loader/boot/xnu-loader.Image sd/darwin.img
+          [ $(stat -c %s sd/darwin.img) -lt 100000000 ]   # must end below the secure monitor's hole at 0x8400000
+          curl -fsSL "https://raw.githubusercontent.com/southoz/dArkOSRE-R36/$DARKOS_REV/files/BOOT/dtb/soysauce/Y3506_V05_20251215%202551/rk3326-r36s-linux.dtb" -o board.dtb
+          sh r36s/boot/make-dtb.sh board.dtb sd/darwin.dtb
+          cp r36s/boot/boot.ini r36s/boot/LEIA-ME.txt sd/
+          ls -la sd
+      - uses: actions/upload-artifact@v4
+        if: steps.kc.outputs.run
+        with: {name: r36s-boot-files, path: sd}
+      - name: Boot the kernel on QEMU
+        if: steps.kc.outputs.run
+        run: OUT=$PWD/out bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 150
+      - if: always() && steps.kc.outputs.run
+        run: pnmtopng out/screen.ppm > out/screen.png && rm out/screen.ppm
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.kc.outputs.run
+        with: {name: kernel-test, path: out}

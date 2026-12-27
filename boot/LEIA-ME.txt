@@ -1,0 +1,9 @@
+darwin-r36s, primeiro teste (placa Y3506_V05 2551). EXPERIMENTAL.
+
+Use um cartao SD separado, nunca o cartao de uso diario.
+1. Grave a imagem normal do dArkOSRE no cartao separado e escolha a sua placa, como sempre.
+2. Confirme que ele liga normalmente. So depois continue.
+3. Na particao BOOT desse cartao, renomeie boot.ini para boot-original.ini.
+4. Copie boot.ini, darwin.img e darwin.dtb deste pacote para a particao BOOT.
+5. Ligue o console com esse cartao e tire uma foto da tela.
+Para desligar, segure o botao de ligar. Para voltar, restaure o boot-original.ini.
