@@ -1,0 +1,50 @@
+name: Base (kernel, ramdisk)
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/base.yml]
+permissions:
+  contents: read
+concurrency:
+  group: base
+  cancel-in-progress: true
+env:
+  PUREDARWIN_REV: 98171a8289b8ded2a52f7ffebe0f8f68ce372f11
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [kc-arm64-sun50i, ramdisk-arm64-sun50i]
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/share/swift
+          df -h /
+      - uses: actions/checkout@v4
+        with:
+          repository: PureDarwin/PureDarwin
+          ref: ${{ env.PUREDARWIN_REV }}
+          submodules: recursive
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://hydra.lab004.dev
+            extra-trusted-public-keys = hydra.lab004.dev-1:gPXVaEarmWgIFDuqmpf+9gXetBCC9jxzkZg+CZ8cC+M=
+      - name: Plan
+        run: nix build --dry-run .#${{ matrix.target }} 2>&1 | grep -vE '^warning' | tail -150
+      - name: Build
+        run: nix build -L --max-jobs 2 .#${{ matrix.target }}
+      - name: Collect
+        if: always()
+        run: |
+          df -h /
+          mkdir -p out && cp -rL result/. out/ && find out -type f -size +1M -exec ls -la {} + | head -40
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: out
