@@ -82,7 +82,11 @@ jobs:
         with: {name: r36s-boot-files, path: sd}
       - name: Boot the kernel on QEMU
         if: steps.kc.outputs.run
-        run: OUT=$PWD/out bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 150
+        run: |
+          mkdir -p out/1g
+          OUT=$PWD/out/1g MEM=1G bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120 > out/1g/result.txt 2>&1 & small=$!
+          OUT=$PWD/out bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120
+          wait $small || { cat out/1g/result.txt; exit 1; }
       - if: always() && steps.kc.outputs.run
         run: pnmtopng out/screen.ppm > out/screen.png && rm out/screen.ppm
       - uses: actions/upload-artifact@v4

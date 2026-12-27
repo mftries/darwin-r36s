@@ -42,7 +42,7 @@ jobs:
       - name: Plan
         run: nix build --dry-run .#${{ matrix.target }} 2>&1 | grep -vE '^warning' | tail -150
       - name: Build
-        run: nix build --log-lines 60 --max-jobs 2 .#${{ matrix.target }}
+        run: nix build --fallback --option http2 false --option download-attempts 10 --log-lines 60 --max-jobs 2 .#${{ matrix.target }}
       - name: Collect
         if: always()
         run: |
