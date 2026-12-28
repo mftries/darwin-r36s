@@ -85,8 +85,11 @@ jobs:
         run: |
           mkdir -p out/1g
           OUT=$PWD/out/1g MEM=1G EL2=on bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120 > out/1g/result.txt 2>&1 & small=$!
+          OUT=$PWD/out/early bash r36s/test/early-screen.sh $PWD/qemu/boot/xnu-loader.Image 110 > early.txt 2>&1 & early=$!
           OUT=$PWD/out bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120
           wait $small || { cat out/1g/result.txt; exit 1; }
+          wait $early || bad=1; mv early.txt out/early/result.txt; cat out/early/result.txt
+          for p in out/early/*.ppm; do pnmtopng $p > ${p%.ppm}.png && rm $p; done; [ -z "${bad:-}" ]
       - if: always() && steps.kc.outputs.run
         run: pnmtopng out/screen.ppm > out/screen.png && rm out/screen.ppm
       - uses: actions/upload-artifact@v4
