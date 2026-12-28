@@ -20,9 +20,9 @@ for f in sorted(glob.glob('f*.bin')):
     b=open(f,'rb').read()
     if len(b)!=640*480*4 or b==prev: continue
     # the green byte: the last square, drawn by the kernel itself, is yellow
-    prev=b; sq=[b[(470*640+n*16+4)*4+1]>200 and b[(478*640+n*16+4)*4+1]>200 for n in range(12)]; k=sum(sq)
+    prev=b; sq=[b[(470*640+n*16+4)*4+1]>200 and b[(478*640+n*16+4)*4+1]>200 for n in range(13)]; k=sum(sq)
     if k not in seen: seen[k]=f; save(f'squares-{k:02}',b); print(f,'squares',''.join('#' if s else '.' for s in sq))
-    if k==12: last=b
+    if k==13: last=b
 if last: save('last-with-squares',last)
-raise SystemExit(0 if 12 in seen else 1)
+raise SystemExit(0 if 13 in seen else 1)
 P

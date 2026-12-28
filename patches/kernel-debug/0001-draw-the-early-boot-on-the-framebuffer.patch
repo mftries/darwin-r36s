@@ -1,5 +1,5 @@
 diff --git a/src/Kernel/xnu/osfmk/arm/arm_init.c b/src/Kernel/xnu/osfmk/arm/arm_init.c
-index d5302fc..407f4d4 100644
+index d5302fc..0497df7 100644
 --- a/src/Kernel/xnu/osfmk/arm/arm_init.c
 +++ b/src/Kernel/xnu/osfmk/arm/arm_init.c
 @@ -353,6 +353,22 @@ arm_auxkc_init(void *mh, void *base)
@@ -29,7 +29,7 @@ index d5302fc..407f4d4 100644
  	}
  #endif
  
-+	pd_screen_mark(args, 4);
++	pd_screen_mark(args, 5);
  	arm_static_if_init(args);
  
  	/* If kernel integrity is supported, use a constant copy of the boot args. */
@@ -37,9 +37,9 @@ index d5302fc..407f4d4 100644
  	BootCpuData.jop_key = ml_default_jop_pid();
  #endif /* defined(HAS_APPLE_PAC) */
  
-+	pd_screen_mark(args, 5);
- 	PE_init_platform(FALSE, args); /* Get platform expert set up */
 +	pd_screen_mark(args, 6);
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	pd_screen_mark(args, 7);
  
  #if __arm64__
  	configure_timer_apple_regs();
@@ -47,7 +47,7 @@ index d5302fc..407f4d4 100644
  #endif
  
  	ml_parse_cpu_topology();
-+	pd_screen_mark(args, 7);
++	pd_screen_mark(args, 8);
  
  
  	boot_cpu_id = ml_get_boot_cpu_number();
@@ -55,7 +55,7 @@ index d5302fc..407f4d4 100644
  
  	kernel_debug_string_early("kernel_startup_bootstrap");
  	kernel_startup_bootstrap();
-+	pd_screen_mark(args, 8);
++	pd_screen_mark(args, 9);
  
  	/*
  	 * Initialize the timer callout world
@@ -63,7 +63,7 @@ index d5302fc..407f4d4 100644
  	cpu_init();
  
  	processor_bootstrap();
-+	pd_screen_mark(args, 9);
++	pd_screen_mark(args, 10);
  
  	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
  		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
@@ -71,12 +71,12 @@ index d5302fc..407f4d4 100644
  	gDramSize = *dram_size;
  	pmap_first_pnum = (ppnum_t)atop(gDramBase);
  
-+	pd_screen_mark(args, 10);
++	pd_screen_mark(args, 11);
  	arm_vm_init(xmaxmem, args);
  #ifdef PD_EARLY_GENI_UART_PHYS
  	pd_early_uart_base = ml_io_map(PD_EARLY_GENI_UART_PHYS, 0x4000);
 diff --git a/src/Kernel/xnu/osfmk/arm64/start.s b/src/Kernel/xnu/osfmk/arm64/start.s
-index f51a871..a156e42 100644
+index f51a871..ad34556 100644
 --- a/src/Kernel/xnu/osfmk/arm64/start.s
 +++ b/src/Kernel/xnu/osfmk/arm64/start.s
 @@ -105,6 +105,29 @@
@@ -131,30 +131,43 @@ index f51a871..a156e42 100644
  	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
  
  	/* Ensure TTEs are visible */
-@@ -776,6 +802,7 @@ Lkernelcache_base_found:
+@@ -776,6 +802,15 @@ Lkernelcache_base_found:
  	dsb		ish
  #endif
  	PD_EARLY_PUTC 0x32						// 2: bootstrap mappings built
++	/* r36s bring-up: the tables were written with the caches off, drop any line that still covers them */
++	mov		x9, x25
++	add		x10, x25, #(8 * PGBYTES)
++95:	dc		civac, x9
++	add		x9, x9, #64
++	cmp		x9, x10
++	b.lo	95b
++	dsb		sy
 +	PD_SCREEN_MARK 1						// bootstrap tables built
  	b		common_start
  
  /*
-@@ -902,6 +929,9 @@ common_start:
+@@ -902,6 +937,14 @@ common_start:
  #endif /* HAS_APPLE_PAC */
  
  	PD_EARLY_PUTC 0x4d						// M: the MMU goes on next
 +	cbnz	x21, 96f
 +	PD_SCREEN_MARK 2						// the MMU goes on next
++	/* first with the caches off, the walks then read memory: tells bad tables from stale cache lines */
++	MOV64	x0, (SCTLR_EL1_DEFAULT & ~(SCTLR_C_ENABLED | SCTLR_I_ENABLED))
++	msr		SCTLR_EL1, x0
++	isb		sy
++	PD_SCREEN_MARK 3						// the MMU is on, the caches are off
 +96:
  	// Enable caches, MMU, ROP and JOP
  	MOV64   x0, SCTLR_EL1_DEFAULT
  	MSR_SCTLR_EL1_X0
-@@ -914,6 +944,9 @@ common_start:
+@@ -914,6 +957,9 @@ common_start:
  	str		w10, [x9]
  	dsb		sy
  	PD_EARLY_PUTC 0x6d						// m: the MMU is on
 +	cbnz	x21, 96f
-+	PD_SCREEN_MARK 3						// the MMU is on
++	PD_SCREEN_MARK 4						// the MMU and the caches are on
 +96:
  
  #if !VMAPPLE
@@ -176,7 +189,7 @@ index 0125256..d1d1434 100644
  		/*
  		 * Boot_Video uses 1 for a splash/graphics boot and 2 for a verbose
 diff --git a/src/Kernel/xnu/pexpert/arm/pe_serial.c b/src/Kernel/xnu/pexpert/arm/pe_serial.c
-index f7b9616..2f8f6fc 100644
+index f7b9616..9ecffcc 100644
 --- a/src/Kernel/xnu/pexpert/arm/pe_serial.c
 +++ b/src/Kernel/xnu/pexpert/arm/pe_serial.c
 @@ -1317,6 +1317,111 @@ get_serial_device_phandle(uint32_t * const phandle)
@@ -277,10 +290,10 @@ index f7b9616..2f8f6fc 100644
 +	pd_fbcon_cols = (uint32_t)PE_state.video.v_width / 8;
 +	pd_fbcon_rows = (uint32_t)PE_state.video.v_height / 16 - 1;
 +	pd_fbcon_base = ml_io_map(phys, PE_state.video.v_height * PE_state.video.v_rowBytes);
-+	// square 11: the kernel's own mappings work
++	// square 12: the kernel's own mappings work
 +	for (uint32_t y = 0; y < 12; y++) {
 +		for (uint32_t x = 0; x < 12; x++) {
-+			*(volatile uint32_t *)(pd_fbcon_base + (PE_state.video.v_height - 13 + y) * pd_fbcon_pitch + 11 * 64 + x * 4) = 0xffffff00u;
++			*(volatile uint32_t *)(pd_fbcon_base + (PE_state.video.v_height - 13 + y) * pd_fbcon_pitch + 12 * 64 + x * 4) = 0xffffff00u;
 +		}
 +	}
 +	pd_fbcon_row = pd_fbcon_rows - 1;

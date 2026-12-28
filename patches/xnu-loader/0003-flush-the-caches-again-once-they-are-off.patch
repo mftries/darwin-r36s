@@ -1,0 +1,18 @@
+diff --git a/src/jump.S b/src/jump.S
+index 6c0c0a1..0f999f6 100644
+--- a/src/jump.S
++++ b/src/jump.S
+@@ -61,6 +61,13 @@ jump_to_xnu:
+     msr sctlr_el1, x1
+     isb
+ 
++    // again with the caches off: the first pass ran with them on, so lines could come back behind it,
++    // and the kernel builds its first page tables in memory, under any line left here
++    bl  dcache_clean_inval_all
++    ic  iallu
++    dsb nsh
++    isb
++
+     mov sp, x21
+     mov x0, x20     // boot_args_phys
+     br x19
