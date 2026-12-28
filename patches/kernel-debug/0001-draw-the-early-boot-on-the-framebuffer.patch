@@ -1,0 +1,301 @@
+diff --git a/src/Kernel/xnu/osfmk/arm/arm_init.c b/src/Kernel/xnu/osfmk/arm/arm_init.c
+index d5302fc..407f4d4 100644
+--- a/src/Kernel/xnu/osfmk/arm/arm_init.c
++++ b/src/Kernel/xnu/osfmk/arm/arm_init.c
+@@ -353,6 +353,22 @@ arm_auxkc_init(void *mh, void *base)
+ uint64_t pd_early_uart_base = PD_EARLY_GENI_UART_PHYS;
+ #endif
+ 
++// r36s bring-up: start.s's squares, drawn through its V=P mapping, which is gone after arm_vm_init
++static void
++pd_screen_mark(boot_args *a, uint64_t n)
++{
++	uint64_t p = a->Video.v_baseAddr & ~3ULL;
++	if (p == 0) {
++		return;
++	}
++	p += (a->Video.v_height - 13) * a->Video.v_rowBytes + n * 64;
++	for (int y = 0; y < 12; y++, p += a->Video.v_rowBytes) {
++		__asm__ volatile ("stp %1, %1, [%0]\n\tstp %1, %1, [%0, #16]\n\tstp %1, %1, [%0, #32]\n\tdc cvac, %0"
++		    : : "r"(p), "r"(~0ULL) : "memory");
++	}
++	__asm__ volatile ("dsb sy" : : : "memory");
++}
++
+ __startup_func
+ void
+ arm_init(
+@@ -376,6 +392,7 @@ arm_init(
+ 	}
+ #endif
+ 
++	pd_screen_mark(args, 4);
+ 	arm_static_if_init(args);
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
+@@ -393,7 +410,9 @@ arm_init(
+ 	BootCpuData.jop_key = ml_default_jop_pid();
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
++	pd_screen_mark(args, 5);
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++	pd_screen_mark(args, 6);
+ 
+ #if __arm64__
+ 	configure_timer_apple_regs();
+@@ -483,6 +502,7 @@ arm_init(
+ #endif
+ 
+ 	ml_parse_cpu_topology();
++	pd_screen_mark(args, 7);
+ 
+ 
+ 	boot_cpu_id = ml_get_boot_cpu_number();
+@@ -519,6 +539,7 @@ arm_init(
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+ 	kernel_startup_bootstrap();
++	pd_screen_mark(args, 8);
+ 
+ 	/*
+ 	 * Initialize the timer callout world
+@@ -528,6 +549,7 @@ arm_init(
+ 	cpu_init();
+ 
+ 	processor_bootstrap();
++	pd_screen_mark(args, 9);
+ 
+ 	if (PE_parse_boot_argn("maxmem", &maxmem, sizeof(maxmem))) {
+ 		xmaxmem = (uint64_t) maxmem * (1024 * 1024);
+@@ -593,6 +615,7 @@ arm_init(
+ 	gDramSize = *dram_size;
+ 	pmap_first_pnum = (ppnum_t)atop(gDramBase);
+ 
++	pd_screen_mark(args, 10);
+ 	arm_vm_init(xmaxmem, args);
+ #ifdef PD_EARLY_GENI_UART_PHYS
+ 	pd_early_uart_base = ml_io_map(PD_EARLY_GENI_UART_PHYS, 0x4000);
+diff --git a/src/Kernel/xnu/osfmk/arm64/start.s b/src/Kernel/xnu/osfmk/arm64/start.s
+index f51a871..a156e42 100644
+--- a/src/Kernel/xnu/osfmk/arm64/start.s
++++ b/src/Kernel/xnu/osfmk/arm64/start.s
+@@ -105,6 +105,29 @@
+ .macro PD_EARLY_PUTC
+ .endmacro
+ #endif
++/* r36s bring-up: a white square on the bottom text row of the boot framebuffer, one position per step.
++ * x20 = physical boot args, uses the physical framebuffer address (MMU off or V=P), x9-x12 clobbered */
++.macro PD_SCREEN_MARK
++	ldr		x9, [x20, #40]				// Video.v_baseAddr
++	and		x9, x9, #0xfffffffffffffffc
++	cbz		x9, 98f
++	ldr		x10, [x20, #56]				// Video.v_rowBytes
++	ldr		x11, [x20, #72]				// Video.v_height
++	sub		x11, x11, #13
++	madd	x9, x11, x10, x9
++	add		x9, x9, #($0 * 64)
++	mov		x12, #-1
++	mov		x11, #12
++97:	stp		x12, x12, [x9]
++	stp		x12, x12, [x9, #16]
++	stp		x12, x12, [x9, #32]
++	dc		cvac, x9
++	add		x9, x9, x10
++	subs	x11, x11, #1
++	b.ne	97b
++	dsb		sy
++98:
++.endmacro
+ .macro MSR_SCTLR_EL1_X0
+ #if defined(KERNEL_INTEGRITY_KTRR)
+ 	mov		x1, lr
+@@ -616,6 +639,7 @@ LEXT(start_first_cpu)
+ 
+ 	mov		x20, x0
+ 	mov		x21, #0
++	PD_SCREEN_MARK 0						// kernel entry
+ 
+ 	// Set low reset vector before attempting any loads
+ 	adrp	x0, EXT(LowExceptionVectorBase)@page
+@@ -757,11 +781,13 @@ Lkernelcache_base_found:
+ 	 * x5 - total number of L2 entries to allocate
+ 	 */
+ 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
++	add		x5, x5, #1							// r36s bring-up: the framebuffer right above memSize
+ 	/* create_bootstrap_mapping(vbase, pbase, num_ents, L1 table, freeptr) */
+ 	create_bootstrap_mapping x0,  x4,  x5, x1, x2, x6, x10, x11, x12, x13
+ 
+ 	/* Setup the KVA bootstrap mapping */
+ 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
++	add		x5, x5, #1							// r36s bring-up: the framebuffer right above memSize
+ 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
+ 
+ 	/* Ensure TTEs are visible */
+@@ -776,6 +802,7 @@ Lkernelcache_base_found:
+ 	dsb		ish
+ #endif
+ 	PD_EARLY_PUTC 0x32						// 2: bootstrap mappings built
++	PD_SCREEN_MARK 1						// bootstrap tables built
+ 	b		common_start
+ 
+ /*
+@@ -902,6 +929,9 @@ common_start:
+ #endif /* HAS_APPLE_PAC */
+ 
+ 	PD_EARLY_PUTC 0x4d						// M: the MMU goes on next
++	cbnz	x21, 96f
++	PD_SCREEN_MARK 2						// the MMU goes on next
++96:
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+@@ -914,6 +944,9 @@ common_start:
+ 	str		w10, [x9]
+ 	dsb		sy
+ 	PD_EARLY_PUTC 0x6d						// m: the MMU is on
++	cbnz	x21, 96f
++	PD_SCREEN_MARK 3						// the MMU is on
++96:
+ 
+ #if !VMAPPLE
+ 	MOV64	x1, SCTLR_EL1_DEFAULT
+diff --git a/src/Kernel/xnu/pexpert/arm/pe_init.c b/src/Kernel/xnu/pexpert/arm/pe_init.c
+index 0125256..d1d1434 100644
+--- a/src/Kernel/xnu/pexpert/arm/pe_init.c
++++ b/src/Kernel/xnu/pexpert/arm/pe_init.c
+@@ -565,6 +565,11 @@ PE_create_console(void)
+ 	 */
+ 	check_for_panic_log();
+ 
++	{
++		extern bool pd_fbcon_off;
++		kprintf("pd-fbcon: the video console takes over\n");
++		pd_fbcon_off = true;
++	}
+ 	if (PE_state.video.v_display) {
+ 		/*
+ 		 * Boot_Video uses 1 for a splash/graphics boot and 2 for a verbose
+diff --git a/src/Kernel/xnu/pexpert/arm/pe_serial.c b/src/Kernel/xnu/pexpert/arm/pe_serial.c
+index f7b9616..2f8f6fc 100644
+--- a/src/Kernel/xnu/pexpert/arm/pe_serial.c
++++ b/src/Kernel/xnu/pexpert/arm/pe_serial.c
+@@ -1317,6 +1317,111 @@ get_serial_device_phandle(uint32_t * const phandle)
+ 	return serial_device_phandle_specified;
+ }
+ 
++// r36s bring-up: the serial log on the boot framebuffer until the video console takes over, on with pdfbcon=1.
++// It wraps to the top instead of scrolling, a blank line follows the newest one. The bottom row keeps the squares
++extern unsigned char iso_font[256 * 16];
++extern bool pd_fbcon_off;
++bool pd_fbcon_off = false;
++static vm_offset_t pd_fbcon_base = 0;
++static uint32_t pd_fbcon_pitch, pd_fbcon_cols, pd_fbcon_rows, pd_fbcon_col, pd_fbcon_row;
++
++static void
++pd_fbcon_cell(uint32_t col, uint32_t row, uint8_t c)
++{
++	for (uint32_t y = 0; y < 16; y++) {
++		volatile uint32_t *p = (volatile uint32_t *)(pd_fbcon_base + (row * 16 + y) * pd_fbcon_pitch + col * 32);
++		const uint8_t bits = iso_font[c * 16 + y];
++		for (uint32_t x = 0; x < 8; x++) {
++			p[x] = (bits >> x) & 1 ? 0xffffff00u : 0xff000000u;
++		}
++	}
++}
++
++static void
++pd_fbcon_newline(void)
++{
++	pd_fbcon_col = 0;
++	pd_fbcon_row = (pd_fbcon_row + 1) % pd_fbcon_rows;
++	for (uint32_t r = 0; r < 2; r++) {
++		for (uint32_t c = 0; c < pd_fbcon_cols; c++) {
++			pd_fbcon_cell(c, (pd_fbcon_row + r) % pd_fbcon_rows, ' ');
++		}
++	}
++}
++
++static unsigned int
++pd_fbcon_ready(void)
++{
++	return 1;
++}
++
++static void
++pd_fbcon_transmit(uint8_t c)
++{
++	if (pd_fbcon_off || c == '\r') {
++		return;
++	}
++	if (c == '\n' || pd_fbcon_col >= pd_fbcon_cols) {
++		pd_fbcon_newline();
++	}
++	if (c != '\n') {
++		pd_fbcon_cell(pd_fbcon_col++, pd_fbcon_row, c);
++	}
++	__builtin_arm_dsb(DSB_SY);
++}
++
++static unsigned int
++pd_fbcon_receive_ready(void)
++{
++	return 0;
++}
++
++static uint8_t
++pd_fbcon_receive(void)
++{
++	return 0;
++}
++
++static void
++pd_fbcon_init(void)
++{
++}
++
++// no interrupts, so sharing the ram log's device id is harmless
++SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) pd_fbcon_functions =
++{
++	.init = pd_fbcon_init,
++	.transmit_ready = pd_fbcon_ready,
++	.transmit_data = pd_fbcon_transmit,
++	.receive_ready = pd_fbcon_receive_ready,
++	.receive_data = pd_fbcon_receive,
++	.device = SERIAL_PD_RAMLOG
++};
++
++static void
++pd_fbcon_setup(void)
++{
++	uint32_t on = 0;
++	const uint64_t phys = PE_state.video.v_baseAddr & ~3ULL;
++	if (!PE_parse_boot_argn("pdfbcon", &on, sizeof(on)) || !on || phys == 0 || PE_state.video.v_depth != 32 ||
++	    PE_state.video.v_height < 64 || PE_state.video.v_width < 64) {
++		return;
++	}
++	pd_fbcon_pitch = (uint32_t)PE_state.video.v_rowBytes;
++	pd_fbcon_cols = (uint32_t)PE_state.video.v_width / 8;
++	pd_fbcon_rows = (uint32_t)PE_state.video.v_height / 16 - 1;
++	pd_fbcon_base = ml_io_map(phys, PE_state.video.v_height * PE_state.video.v_rowBytes);
++	// square 11: the kernel's own mappings work
++	for (uint32_t y = 0; y < 12; y++) {
++		for (uint32_t x = 0; x < 12; x++) {
++			*(volatile uint32_t *)(pd_fbcon_base + (PE_state.video.v_height - 13 + y) * pd_fbcon_pitch + 11 * 64 + x * 4) = 0xffffff00u;
++		}
++	}
++	pd_fbcon_row = pd_fbcon_rows - 1;
++	pd_fbcon_newline();
++	register_serial_functions(&pd_fbcon_functions);
++}
++
+ int
+ serial_init(void)
+ {
+@@ -1384,6 +1489,7 @@ serial_init(void)
+ 			driver_setup_functions[i].setup(serial_device_node);
+ 		}
+ 	}
++	pd_fbcon_setup();
+ 	if (!found_matching_driver) {
+ 		panic("Unable to find serial device driver for '%s'", compatible);
+ 	}

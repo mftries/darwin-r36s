@@ -1,1 +1,1 @@
--v debug=0x218 keepsyms=1 serial=3 serial_video_mirror=1 cpus=1 -nogzalloc_mode no_interrupt_masked_debug=1 wdt=-1 rd=md0
+-v debug=0x218 keepsyms=1 serial=3 serial_video_mirror=1 pdfbcon=1 cpus=1 -nogzalloc_mode no_interrupt_masked_debug=1 wdt=-1 rd=md0

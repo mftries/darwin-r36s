@@ -1,0 +1,23 @@
+diff --git a/src/main.c b/src/main.c
+index 4ae5504..b49320a 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -6,6 +6,7 @@
+ #include "inflate.h"
+ #include "macho.h"
+ #include "jump.h"
++#include "fbcon.h"
+ #include "serial.h"
+ #include "platform.h"
+ 
+@@ -1252,7 +1253,9 @@ static EFI_STATUS leave_firmware(BootRun *b) {
+   EFI_STATUS status;
+ 
+   // the kernel owns the framebuffer from here, the log above is already drawn
+-  console_fb_stop();
++  // a raw framebuffer with no reachable uart keeps the serial log until the jump
++  if (!fbcon_mirrors_serial())
++    console_fb_stop();
+ 
+   // no logging after this point
+   status = exit_boot_services_retry(&b->ctx, b->image, &b->boot_state);

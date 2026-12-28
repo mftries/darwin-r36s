@@ -84,7 +84,7 @@ jobs:
         if: steps.kc.outputs.run
         run: |
           mkdir -p out/1g
-          OUT=$PWD/out/1g MEM=1G bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120 > out/1g/result.txt 2>&1 & small=$!
+          OUT=$PWD/out/1g MEM=1G EL2=on bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120 > out/1g/result.txt 2>&1 & small=$!
           OUT=$PWD/out bash r36s/test/kernel-qemu.sh $PWD/qemu/boot/xnu-loader.Image 120
           wait $small || { cat out/1g/result.txt; exit 1; }
       - if: always() && steps.kc.outputs.run
