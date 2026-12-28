@@ -19,7 +19,8 @@ def save(n,b): open(f'{o}/{n}.ppm','wb').write(b'P6 640 480 255\n'+b''.join(byte
 for f in sorted(glob.glob('f*.bin')):
     b=open(f,'rb').read()
     if len(b)!=640*480*4 or b==prev: continue
-    prev=b; sq=[b[(470*640+n*16+4)*4]>200 and b[(478*640+n*16+4)*4]>200 for n in range(12)]; k=sum(sq)
+    # the green byte: the last square, drawn by the kernel itself, is yellow
+    prev=b; sq=[b[(470*640+n*16+4)*4+1]>200 and b[(478*640+n*16+4)*4+1]>200 for n in range(12)]; k=sum(sq)
     if k not in seen: seen[k]=f; save(f'squares-{k:02}',b); print(f,'squares',''.join('#' if s else '.' for s in sq))
     if k==12: last=b
 if last: save('last-with-squares',last)
